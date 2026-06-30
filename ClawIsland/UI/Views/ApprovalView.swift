@@ -62,19 +62,14 @@ struct ApprovalView: View {
                     )
             }
 
-            // Buttons
-            HStack(spacing: 6) {
-                ApprovalButton(label: "Deny", color: Color(red: 1.0, green: 0.35, blue: 0.35)) {
-                    sessionManager.deny(session: session)
+            if sessionManager.canRespondToApproval(session: session) {
+                if sessionManager.shouldUseCodexCLIApprovalButtons(session: session, event: event) {
+                    codexCLIApprovalButtons
+                } else {
+                    approvalButtons
                 }
-                ApprovalButton(label: "Allow", color: Color(red: 0.15, green: 0.8, blue: 0.45)) {
-                    sessionManager.approve(session: session)
-                }
-                if let suggestions = event.permissionSuggestions, !suggestions.isEmpty {
-                    ApprovalButton(label: "Always Allow", color: Color(red: 0.25, green: 0.6, blue: 0.95)) {
-                        sessionManager.approve(session: session, updatedPermissions: suggestions)
-                    }
-                }
+            } else {
+                openInCodexButton
             }
         }
         .padding(10)
@@ -88,12 +83,69 @@ struct ApprovalView: View {
         )
     }
 
+    private var approvalButtons: some View {
+        HStack(spacing: 6) {
+            ApprovalButton(label: "Deny", color: Color(red: 1.0, green: 0.35, blue: 0.35)) {
+                sessionManager.deny(session: session)
+            }
+            ApprovalButton(label: "Allow", color: Color(red: 0.15, green: 0.8, blue: 0.45)) {
+                sessionManager.approve(session: session)
+            }
+            if let suggestions = event.permissionSuggestions, !suggestions.isEmpty {
+                ApprovalButton(label: "Always Allow", color: Color(red: 0.25, green: 0.6, blue: 0.95)) {
+                    sessionManager.approve(session: session, updatedPermissions: suggestions)
+                }
+            }
+        }
+    }
+
+    private var codexCLIApprovalButtons: some View {
+        HStack(spacing: 6) {
+            ApprovalButton(label: "Allow", color: Color(red: 0.15, green: 0.8, blue: 0.45)) {
+                sessionManager.approve(session: session)
+            }
+            .frame(maxWidth: .infinity)
+            ApprovalButton(label: "Always Allow", color: Color(red: 0.25, green: 0.6, blue: 0.95)) {
+                sessionManager.approveAlways(session: session)
+            }
+            .frame(maxWidth: .infinity)
+            ApprovalButton(label: "Deny", color: Color(red: 1.0, green: 0.35, blue: 0.35)) {
+                sessionManager.deny(session: session)
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var openInCodexButton: some View {
+        HStack(spacing: 6) {
+            Text("Hook not attached for this request")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.white.opacity(0.45))
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            ApprovalButton(label: "Open Codex", color: Color(red: 0.12, green: 0.78, blue: 0.58)) {
+                sessionManager.focusCodexDesktopApproval(session: session)
+            }
+        }
+    }
+
     /// Format tool input based on tool type for cleaner display.
     private var formattedInput: String {
         let input = event.toolInput
         let cwd = session.cwd
 
         switch event.toolName {
+        case "exec_command":
+            var parts: [String] = []
+            if let justification = input["justification"]?.description {
+                parts.append(justification)
+            }
+            if let cmd = input["cmd"]?.description {
+                parts.append(String(cmd.prefix(300)))
+            }
+            if !parts.isEmpty { return parts.joined(separator: "\n") }
         case "Bash":
             var parts: [String] = []
             if let desc = input["description"]?.description { parts.append(desc) }

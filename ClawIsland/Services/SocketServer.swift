@@ -128,26 +128,18 @@ final class SocketServer: @unchecked Sendable {
         let response = await handler(event)
         log("[\(fd)] handler returned, response=\(response != nil ? "yes" : "nil")")
 
-        // PermissionRequest and permission_prompt Notification both wait for a response
-        let needsResponse: Bool
-        if case .permissionRequest = event {
-            needsResponse = true
-        } else {
-            needsResponse = false
-        }
-
-        if needsResponse {
-            if let response {
-                if let bytes = try? JSONEncoder().encode(response) {
-                    let jsonStr = String(data: bytes, encoding: .utf8) ?? "?"
-                    log("[\(fd)] writing response to socket: \(jsonStr)")
-                    writeLengthPrefixed(fd: fd, data: bytes)
-                    log("[\(fd)] response written successfully")
-                } else {
-                    log("[\(fd)] ERROR: failed to encode response")
-                }
+        if let response {
+            if let bytes = try? JSONEncoder().encode(response) {
+                let jsonStr = String(data: bytes, encoding: .utf8) ?? "?"
+                log("[\(fd)] writing response to socket: \(jsonStr)")
+                writeLengthPrefixed(fd: fd, data: bytes)
+                log("[\(fd)] response written successfully")
             } else {
-                log("[\(fd)] ERROR: needsResponse but response is nil!")
+                log("[\(fd)] ERROR: failed to encode response")
+            }
+        } else {
+            if case .permissionRequest = event {
+                log("[\(fd)] PermissionRequest response is nil; delegated to native approval UI")
             }
         }
     }

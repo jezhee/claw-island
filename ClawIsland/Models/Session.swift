@@ -14,8 +14,8 @@ enum SessionStatus: Sendable {
 final class Session: ObservableObject, Identifiable {
     let id: String
     let transcriptPath: String?
-    let agent: AgentType
 
+    @Published private(set) var agent: AgentType
     @Published var status: SessionStatus = .idle
     @Published var currentTool: String?
     @Published var model: String?
@@ -26,12 +26,13 @@ final class Session: ObservableObject, Identifiable {
     @Published var lastActivity: Date = Date()
     @Published var cwd: String?
     @Published var lastError: String?
+    @Published var sourceName: String?
     var pid: pid_t?
     var tty: String?      // controlling terminal path, e.g. "/dev/ttys003"
 
     var pendingApprovalContinuation: CheckedContinuation<HookResponse, Never>?
 
-    /// Timer to refresh elapsedTime display every minute.
+    /// Timer to refresh relative time display every minute.
     private nonisolated(unsafe) var elapsedTimer: Timer?
 
     init(id: String, transcriptPath: String?, agent: AgentType = .claude) {
@@ -39,6 +40,11 @@ final class Session: ObservableObject, Identifiable {
         self.transcriptPath = transcriptPath
         self.agent = agent
         startElapsedTimer()
+    }
+
+    func adopt(agent newAgent: AgentType) {
+        guard agent != newAgent else { return }
+        agent = newAgent
     }
 
     private func startElapsedTimer() {
@@ -75,7 +81,15 @@ final class Session: ObservableObject, Identifiable {
     }
 
     var elapsedTime: String {
-        let interval = Date().timeIntervalSince(startTime)
+        Self.relativeTime(since: startTime)
+    }
+
+    var lastUpdatedTime: String {
+        Self.relativeTime(since: lastActivity)
+    }
+
+    private static func relativeTime(since date: Date) -> String {
+        let interval = max(0, Date().timeIntervalSince(date))
         let minutes = Int(interval / 60)
         let hours = minutes / 60
         if hours > 0 { return "\(hours)h" }
@@ -106,7 +120,7 @@ final class Session: ObservableObject, Identifiable {
         case .notifying(let m):
             return m.trimmingCharacters(in: .whitespacesAndNewlines)
         case .compacting:      return "Compacting…"
-        case .completed:       return "Done · \(elapsedTime)"
+        case .completed:       return "Done · \(lastUpdatedTime)"
         case .failed:
             if let err = lastError { return "✗ \(err)" }
             return "Failed"
@@ -115,25 +129,29 @@ final class Session: ObservableObject, Identifiable {
 
     /// Human-readable subtitle derived from current status
     var subtitle: String? {
+        func withTime(_ text: String) -> String {
+            "\(text) · \(lastUpdatedTime)"
+        }
+
         switch status {
         case .idle:
-            if subagentCount > 0 { return "↳ \(subagentCount) subagent\(subagentCount > 1 ? "s" : "")" }
-            if customTitle == nil && lastUserPrompt == nil { return "new session" }
+            if subagentCount > 0 { return withTime("↳ \(subagentCount) subagent\(subagentCount > 1 ? "s" : "")") }
+            if customTitle == nil && lastUserPrompt == nil { return withTime("new session") }
             return nil
         case .running(let tool):
             let base = tool
-            return subagentCount > 0 ? "\(base)  ↳ \(subagentCount)" : base
+            return withTime(subagentCount > 0 ? "\(base)  ↳ \(subagentCount)" : base)
         case .waitingApproval:
-            return "Awaiting approval…"
+            return withTime("Awaiting approval")
         case .notifying(let msg):
-            return msg
+            return withTime(msg)
         case .compacting:
-            return "Compacting context…"
+            return withTime("Compacting context")
         case .completed:
-            return "Done · \(elapsedTime)"
+            return "Done · \(lastUpdatedTime)"
         case .failed:
-            if let err = lastError { return "✗ \(err)" }
-            return "Failed"
+            if let err = lastError { return withTime("✗ \(err)") }
+            return withTime("Failed")
         }
     }
 }

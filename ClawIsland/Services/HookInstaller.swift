@@ -32,13 +32,18 @@ struct HookInstaller {
         ("PostCompact",        nil),
     ]
 
-    // Codex CLI hook events (subset, all fire-and-forget).
-    private static let codexHookEvents: [String] = [
-        "SessionStart",
-        "PreToolUse",
-        "PostToolUse",
-        "UserPromptSubmit",
-        "Stop",
+    // Codex hook events.
+    // PermissionRequest blocks until ClawIsland returns the user's decision.
+    private static let codexHookEvents: [(name: String, timeout: Int?)] = [
+        ("PermissionRequest", 86400),
+        ("SessionStart",     nil),
+        // Codex Desktop command approvals are surfaced before execution.
+        // Keep this long enough for ClawIsland to collect an allow/deny decision.
+        ("PreToolUse",       86400),
+        ("PostToolUse",      nil),
+        ("UserPromptSubmit", nil),
+        ("Stop",             nil),
+        ("SessionEnd",       nil),
     ]
 
     // MARK: - Public API
@@ -66,6 +71,9 @@ struct HookInstaller {
         }
 
         try enableCodexHooksFeature()
+        if configTomlHasManagedBlock() {
+            trustCodexHooksViaAppServer()
+        }
     }
 
     static func uninstall() throws {
@@ -104,8 +112,10 @@ struct HookInstaller {
     /// Check whether Codex hooks are registered (in either hooks.json or
     /// config.toml) and the feature flag is enabled.
     static func validateCodexHooks() -> Bool {
-        let registered = codexHooksJsonHasAllEntries() || configTomlHasManagedBlock()
-        return registered && isCodexHooksEnabled()
+        let jsonRegistered = codexHooksJsonHasAllEntries()
+        let tomlRegistered = configTomlHasManagedBlock()
+        let trusted = !tomlRegistered || configTomlHasTrustedCodexApprovalHooks()
+        return (jsonRegistered || tomlRegistered) && isCodexHooksEnabled() && trusted
     }
 
     private static func codexHooksJsonHasAllEntries() -> Bool {
@@ -113,7 +123,7 @@ struct HookInstaller {
         guard FileManager.default.fileExists(atPath: hooksURL.path) else { return false }
         let hooks = readJSON(at: hooksURL)
         let hookEntries = hooks["hooks"] as? [String: Any] ?? [:]
-        for event in codexHookEvents {
+        for (event, _) in codexHookEvents {
             guard let entries = hookEntries[event] as? [[String: Any]],
                   entries.contains(where: isCodexIslandEntry) else {
                 return false
@@ -200,13 +210,17 @@ struct HookInstaller {
         var hooks = readJSON(at: hooksURL)
         var hookEntries = hooks["hooks"] as? [String: Any] ?? [:]
 
-        for event in codexHookEvents {
+        for (event, timeout) in codexHookEvents {
             var entries = hookEntries[event] as? [[String: Any]] ?? []
             entries.removeAll { isCodexIslandEntry($0) }
+            if event == "PermissionRequest" {
+                entries.removeAll { isCompetingCodexPermissionBridge($0) }
+            }
 
             let hookEntry: [String: Any] = [
                 "type": "command",
                 "command": codexBridgeInstallPath,
+                "timeout": timeout ?? 5,
             ]
 
             let matcher: [String: Any] = [
@@ -226,7 +240,7 @@ struct HookInstaller {
         var hooks = readJSON(at: hooksURL)
         guard var hookEntries = hooks["hooks"] as? [String: Any] else { return }
 
-        for event in codexHookEvents {
+        for (event, _) in codexHookEvents {
             if var entries = hookEntries[event] as? [[String: Any]] {
                 entries.removeAll { isCodexIslandEntry($0) }
                 hookEntries[event] = entries.isEmpty ? nil : entries
@@ -263,14 +277,24 @@ struct HookInstaller {
         guard let content = try? String(contentsOf: codexConfigURL(), encoding: .utf8) else {
             return false
         }
-        return content.contains(codexConfigSentinelStart) && content.contains(codexConfigSentinelEnd)
+        guard content.contains(codexConfigSentinelStart),
+              content.contains(codexConfigSentinelEnd) else {
+            return false
+        }
+        return codexHookEvents.allSatisfy { event, _ in
+            content.contains("[[hooks.\(event).hooks]]")
+                && content.contains("command = \"\(codexBridgeInstallPath)\"")
+        }
     }
 
     private static func renderCodexHooksTomlBlock() -> String {
         var lines: [String] = [codexConfigSentinelStart]
-        for event in codexHookEvents {
+        for (event, timeout) in codexHookEvents {
             lines.append("[[hooks.\(event)]]")
+            lines.append("[[hooks.\(event).hooks]]")
             lines.append("command = \"\(codexBridgeInstallPath)\"")
+            lines.append("type = \"command\"")
+            lines.append("timeout = \(timeout ?? 5)")
             lines.append("")
         }
         lines.append(codexConfigSentinelEnd)
@@ -288,6 +312,182 @@ struct HookInstaller {
         let dir = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try content.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private static func configTomlHasTrustedCodexApprovalHooks() -> Bool {
+        guard configTomlHasManagedBlock(),
+              let content = try? String(contentsOf: codexConfigURL(), encoding: .utf8) else {
+            return false
+        }
+
+        let requiredEvents = ["permission_request", "pre_tool_use"]
+        let lines = content.components(separatedBy: .newlines)
+        return requiredEvents.allSatisfy { eventName in
+            lines.contains { line in
+                line.contains(#"[hooks.state.""#) && line.contains(eventName)
+            }
+        }
+    }
+
+    private static func trustCodexHooksViaAppServer() {
+        guard let codexPath = codexExecutablePath() else { return }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: codexPath)
+        process.arguments = ["app-server", "--stdio"]
+        process.currentDirectoryURL = URL(fileURLWithPath: NSHomeDirectory())
+
+        let stdin = Pipe()
+        let stdout = Pipe()
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        process.standardError = Pipe()
+
+        let queue = DispatchQueue(label: "claw-island.codex-hooks-list")
+        let done = DispatchSemaphore(value: 0)
+        var buffer = Data()
+        var hookStates: [(key: String, hash: String)] = []
+
+        stdout.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+
+            queue.async {
+                buffer.append(data)
+                while let newline = buffer.firstIndex(of: 0x0A) {
+                    let lineData = buffer[..<newline]
+                    buffer.removeSubrange(...newline)
+                    guard let line = String(data: lineData, encoding: .utf8),
+                          let jsonData = line.data(using: .utf8),
+                          let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+                          (obj["id"] as? Int) == 2 else {
+                        continue
+                    }
+
+                    hookStates = codexHookStates(from: obj)
+                    done.signal()
+                }
+            }
+        }
+
+        do {
+            try process.run()
+        } catch {
+            stdout.fileHandleForReading.readabilityHandler = nil
+            return
+        }
+
+        sendJSONLine(
+            [
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": [
+                    "clientInfo": ["name": "claw-island", "version": "0"],
+                    "capabilities": NSNull(),
+                ],
+            ],
+            to: stdin
+        )
+        sendJSONLine(["jsonrpc": "2.0", "method": "initialized"], to: stdin)
+        sendJSONLine(
+            [
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "hooks/list",
+                "params": ["cwds": [NSHomeDirectory()]],
+            ],
+            to: stdin
+        )
+
+        if done.wait(timeout: .now() + 8) == .success {
+            queue.sync {
+                if !hookStates.isEmpty {
+                    try? writeCodexHookTrustStates(hookStates)
+                }
+            }
+        }
+
+        stdout.fileHandleForReading.readabilityHandler = nil
+        process.terminate()
+    }
+
+    private static func codexHookStates(from response: [String: Any]) -> [(key: String, hash: String)] {
+        guard let result = response["result"] as? [String: Any],
+              let data = result["data"] as? [[String: Any]] else {
+            return []
+        }
+
+        var states: [(key: String, hash: String)] = []
+        for entry in data {
+            guard let hooks = entry["hooks"] as? [[String: Any]] else { continue }
+            for hook in hooks {
+                guard (hook["command"] as? String) == codexBridgeInstallPath,
+                      let key = hook["key"] as? String,
+                      let hash = hook["currentHash"] as? String else {
+                    continue
+                }
+                states.append((key, hash))
+            }
+        }
+        return states
+    }
+
+    private static func writeCodexHookTrustStates(_ states: [(key: String, hash: String)]) throws {
+        let url = codexConfigURL()
+        var content = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        var lines = content.components(separatedBy: "\n")
+
+        for state in states {
+            let header = #"[hooks.state."\#(tomlEscaped(state.key))"]"#
+            let trustedLine = #"trusted_hash = "\#(tomlEscaped(state.hash))""#
+
+            if let headerIndex = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == header }) {
+                let nextHeaderIndex = lines[(headerIndex + 1)...].firstIndex {
+                    $0.trimmingCharacters(in: .whitespaces).hasPrefix("[")
+                } ?? lines.endIndex
+                let sectionRange = (headerIndex + 1)..<nextHeaderIndex
+                if let trustedIndex = lines[sectionRange].firstIndex(where: {
+                    $0.trimmingCharacters(in: .whitespaces).hasPrefix("trusted_hash")
+                }) {
+                    lines[trustedIndex] = trustedLine
+                } else {
+                    lines.insert(trustedLine, at: nextHeaderIndex)
+                }
+            } else {
+                if !lines.isEmpty && lines.last != "" { lines.append("") }
+                lines.append(header)
+                lines.append(trustedLine)
+            }
+        }
+
+        content = lines.joined(separator: "\n")
+        if !content.hasSuffix("\n") { content += "\n" }
+        try content.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private static func sendJSONLine(_ obj: [String: Any], to pipe: Pipe) {
+        guard JSONSerialization.isValidJSONObject(obj),
+              let data = try? JSONSerialization.data(withJSONObject: obj),
+              let newline = "\n".data(using: .utf8) else {
+            return
+        }
+        pipe.fileHandleForWriting.write(data)
+        pipe.fileHandleForWriting.write(newline)
+    }
+
+    private static func codexExecutablePath() -> String? {
+        let appPath = "/Applications/Codex.app/Contents/Resources/codex"
+        if FileManager.default.isExecutableFile(atPath: appPath) {
+            return appPath
+        }
+        return nil
+    }
+
+    private static func tomlEscaped(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: #"\"#, with: #"\\"#)
+            .replacingOccurrences(of: #"""#, with: #"\""#)
     }
 
     private static func removeManagedBlockFromConfigToml() throws {
@@ -337,7 +537,7 @@ struct HookInstaller {
         }
     }
 
-    /// Enable codex_hooks feature flag in ~/.codex/config.toml.
+    /// Enable the Codex hooks feature flag in ~/.codex/config.toml.
     private static func enableCodexHooksFeature() throws {
         let configURL = codexConfigURL()
         let fm = FileManager.default
@@ -350,21 +550,19 @@ struct HookInstaller {
             content = ""
         }
 
-        // Ensure [features] section exists with codex_hooks = true
-        if content.contains("codex_hooks") {
+        // Ensure [features] section exists with hooks = true.
+        if let range = content.range(of: #"(?m)^[ \t]*hooks\s*=\s*\S+"#, options: .regularExpression) {
             // Replace existing value
-            if let range = content.range(of: #"codex_hooks\s*=\s*\S+"#, options: .regularExpression) {
-                content.replaceSubrange(range, with: "codex_hooks = true")
-            }
+            content.replaceSubrange(range, with: "hooks = true")
         } else if content.contains("[features]") {
             // Add to existing [features] section
             if let range = content.range(of: "[features]") {
-                content.insert(contentsOf: "\ncodex_hooks = true", at: range.upperBound)
+                content.insert(contentsOf: "\nhooks = true", at: range.upperBound)
             }
         } else {
             // Add new [features] section
             if !content.hasSuffix("\n") { content += "\n" }
-            content += "\n[features]\ncodex_hooks = true\n"
+            content += "\n[features]\nhooks = true\n"
         }
 
         let dir = configURL.deletingLastPathComponent()
@@ -376,8 +574,16 @@ struct HookInstaller {
         let configURL = codexConfigURL()
         guard let data = try? Data(contentsOf: configURL),
               let content = String(data: data, encoding: .utf8) else { return false }
-        // Simple check: look for codex_hooks = true
-        return content.contains("codex_hooks = true") || content.contains("codex_hooks=true")
+        // `codex_hooks` is the old name; keep accepting it for existing installs.
+        let hooksEnabled = content.range(
+            of: #"(?m)^[ \t]*hooks\s*=\s*true\b"#,
+            options: .regularExpression
+        ) != nil
+        let legacyHooksEnabled = content.range(
+            of: #"(?m)^[ \t]*codex_hooks\s*=\s*true\b"#,
+            options: .regularExpression
+        ) != nil
+        return hooksEnabled || legacyHooksEnabled
     }
 
     // MARK: - Helpers
@@ -402,6 +608,16 @@ struct HookInstaller {
         return hookList.contains { hook in
             guard let cmd = hook["command"] as? String else { return false }
             if cmd.contains("claw-bridge") { return false }
+            return true
+        }
+    }
+
+    /// Detect third-party Codex bridges that compete for PermissionRequest.
+    private static func isCompetingCodexPermissionBridge(_ entry: [String: Any]) -> Bool {
+        guard let hookList = entry["hooks"] as? [[String: Any]] else { return false }
+        return hookList.contains { hook in
+            guard let cmd = hook["command"] as? String else { return false }
+            if cmd.contains("claw-codex-bridge") { return false }
             return true
         }
     }

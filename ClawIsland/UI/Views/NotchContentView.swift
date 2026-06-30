@@ -11,6 +11,34 @@ struct NotchContentView: View {
         }
     }
 
+    private var hasAnySession: Bool {
+        !sessionManager.sessions.isEmpty
+    }
+
+    private var hasActiveSession: Bool {
+        sessionManager.sessions.contains {
+            switch $0.status {
+            case .running, .waitingApproval, .notifying, .compacting:
+                return true
+            case .idle, .completed, .failed:
+                return false
+            }
+        }
+    }
+
+    private var featuredSession: Session? {
+        sessionManager.sessions.max { lhs, rhs in
+            if lhs.statusPriority != rhs.statusPriority {
+                return lhs.statusPriority < rhs.statusPriority
+            }
+            return lhs.lastActivity < rhs.lastActivity
+        }
+    }
+
+    private var featuredAgent: AgentType {
+        featuredSession?.agent ?? .claude
+    }
+
     /// 底角半径：顶角已改为直角，此值只控制底部圆角大小。
     private var bodyRadius: CGFloat { viewModel.expanded ? 20 : 16 }
 
@@ -75,8 +103,10 @@ struct NotchContentView: View {
 
         return HStack(spacing: 0) {
             // 左翼：AgentIcon 居中
-            AgentIcon(hasApproval: hasApprovalPending,
-                      hasSessions: !sessionManager.sessions.isEmpty,
+            AgentIcon(agent: featuredAgent,
+                      hasApproval: hasApprovalPending,
+                      hasSessions: hasAnySession,
+                      isActive: hasActiveSession,
                       expanded: viewModel.expanded)
                 .frame(maxWidth: .infinity)
                 .frame(height: viewModel.collapsedHeight, alignment: .center)
@@ -251,10 +281,25 @@ private struct NotchPillShape: Shape & InsettableShape {
 
 // MARK: - Agent icon
 
+private extension AgentType {
+    var themeColor: Color {
+        switch self {
+        case .claude:
+            return Color(red: 0.93, green: 0.48, blue: 0.30)
+        case .codex:
+            return Color(red: 0.12, green: 0.78, blue: 0.58)
+        }
+    }
+}
+
 private struct AgentIcon: View {
+    let agent: AgentType
     let hasApproval: Bool
     let hasSessions: Bool
+    let isActive: Bool
     let expanded: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var frame = 0
     @State private var patrolOffset: CGFloat = 0
@@ -286,10 +331,14 @@ private struct AgentIcon: View {
         }
         .frame(height: 32)
         // 巡逻任务：expanded & !hasApproval 时来回走，否则回中心
-        .task(id: "\(expanded)_\(hasApproval)") {
-            guard expanded && !hasApproval else {
-                withAnimation(.spring(response: 0.5, dampingFraction: 0.72)) {
+        .task(id: "\(agent.rawValue)_\(isActive)_\(expanded)_\(hasApproval)_\(reduceMotion)") {
+            guard isActive, expanded, !hasApproval, !reduceMotion else {
+                if reduceMotion {
                     patrolOffset = 0
+                } else {
+                    withAnimation(.easeOut(duration: 0.24)) {
+                        patrolOffset = 0
+                    }
                 }
                 return
             }
@@ -314,15 +363,19 @@ private struct AgentIcon: View {
             }
         }
         // 帧动画：展开时加快腿部步频
-        .task(id: "\(hasSessions)_\(expanded)") {
+        .task(id: "\(agent.rawValue)_\(isActive)_\(expanded)_\(reduceMotion)") {
+            guard isActive, !reduceMotion else {
+                frame = 0
+                return
+            }
             while !Task.isCancelled {
-                let ns: UInt64 = !hasSessions ? 1_200_000_000
-                    : (expanded ? 220_000_000 : 380_000_000)
+                let ns: UInt64 = expanded ? 220_000_000 : 380_000_000
                 try? await Task.sleep(nanoseconds: ns)
                 frame = (frame + 1) % 3
             }
         }
         .animation(.spring(response: 0.3), value: hasApproval)
+        .animation(.easeOut(duration: 0.22), value: agent)
     }
 }
 
@@ -370,7 +423,7 @@ struct StatusDot: View {
     private var dotColor: Color {
         switch session.status {
         case .idle:            return .white.opacity(0.28)
-        case .running:         return Color(red: 0.35, green: 0.6, blue: 1.0)
+        case .running:         return session.agent.themeColor
         case .waitingApproval: return .orange
         case .notifying:       return Color(red: 0.7, green: 0.4, blue: 1.0)
         case .compacting:      return Color(red: 0.9, green: 0.8, blue: 0.2)

@@ -173,6 +173,10 @@ struct PermissionRequestEvent: Codable, Sendable {
     let toolName: String
     let toolInput: JSONValue
     let permissionSuggestions: [JSONValue]?
+    let cwd: String?
+    let model: String?
+    let tty: String?
+    let pid: Int?
     let agent: AgentType
 
     enum CodingKeys: String, CodingKey {
@@ -181,6 +185,10 @@ struct PermissionRequestEvent: Codable, Sendable {
         case toolName = "tool_name"
         case toolInput = "tool_input"
         case permissionSuggestions = "permission_suggestions"
+        case cwd
+        case model
+        case tty
+        case pid
         case agent
     }
 
@@ -191,7 +199,35 @@ struct PermissionRequestEvent: Codable, Sendable {
         toolName = try c.decode(String.self, forKey: .toolName)
         toolInput = try c.decode(JSONValue.self, forKey: .toolInput)
         permissionSuggestions = try c.decodeIfPresent([JSONValue].self, forKey: .permissionSuggestions)
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        tty = try c.decodeIfPresent(String.self, forKey: .tty)
+        pid = try c.decodeIfPresent(Int.self, forKey: .pid)
         agent = (try? c.decodeIfPresent(AgentType.self, forKey: .agent)) ?? .claude
+    }
+
+    init(
+        sessionId: String,
+        transcriptPath: String?,
+        toolName: String,
+        toolInput: JSONValue,
+        permissionSuggestions: [JSONValue]? = nil,
+        cwd: String? = nil,
+        model: String? = nil,
+        tty: String? = nil,
+        pid: Int? = nil,
+        agent: AgentType
+    ) {
+        self.sessionId = sessionId
+        self.transcriptPath = transcriptPath
+        self.toolName = toolName
+        self.toolInput = toolInput
+        self.permissionSuggestions = permissionSuggestions
+        self.cwd = cwd
+        self.model = model
+        self.tty = tty
+        self.pid = pid
+        self.agent = agent
     }
 }
 
@@ -202,6 +238,10 @@ struct PreToolUseEvent: Codable, Sendable {
     let transcriptPath: String?
     let toolName: String
     let toolInput: JSONValue
+    let cwd: String?
+    let model: String?
+    let tty: String?
+    let pid: Int?
     let agent: AgentType
 
     enum CodingKeys: String, CodingKey {
@@ -209,6 +249,10 @@ struct PreToolUseEvent: Codable, Sendable {
         case transcriptPath = "transcript_path"
         case toolName = "tool_name"
         case toolInput = "tool_input"
+        case cwd
+        case model
+        case tty
+        case pid
         case agent
     }
 
@@ -218,6 +262,10 @@ struct PreToolUseEvent: Codable, Sendable {
         transcriptPath = try c.decodeIfPresent(String.self, forKey: .transcriptPath)
         toolName = try c.decode(String.self, forKey: .toolName)
         toolInput = try c.decode(JSONValue.self, forKey: .toolInput)
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        tty = try c.decodeIfPresent(String.self, forKey: .tty)
+        pid = try c.decodeIfPresent(Int.self, forKey: .pid)
         agent = (try? c.decodeIfPresent(AgentType.self, forKey: .agent)) ?? .claude
     }
 }
@@ -230,6 +278,10 @@ struct PostToolUseEvent: Codable, Sendable {
     let toolName: String
     let toolInput: JSONValue
     let toolResponse: JSONValue?
+    let cwd: String?
+    let model: String?
+    let tty: String?
+    let pid: Int?
     let agent: AgentType
 
     enum CodingKeys: String, CodingKey {
@@ -238,6 +290,10 @@ struct PostToolUseEvent: Codable, Sendable {
         case toolName = "tool_name"
         case toolInput = "tool_input"
         case toolResponse = "tool_response"
+        case cwd
+        case model
+        case tty
+        case pid
         case agent
     }
 
@@ -248,6 +304,10 @@ struct PostToolUseEvent: Codable, Sendable {
         toolName = try c.decode(String.self, forKey: .toolName)
         toolInput = try c.decode(JSONValue.self, forKey: .toolInput)
         toolResponse = try c.decodeIfPresent(JSONValue.self, forKey: .toolResponse)
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        tty = try c.decodeIfPresent(String.self, forKey: .tty)
+        pid = try c.decodeIfPresent(Int.self, forKey: .pid)
         agent = (try? c.decodeIfPresent(AgentType.self, forKey: .agent)) ?? .claude
     }
 }
@@ -260,6 +320,10 @@ struct NotificationEvent: Codable, Sendable {
     let message: String
     let title: String?
     let notificationType: String?
+    let cwd: String?
+    let model: String?
+    let tty: String?
+    let pid: Int?
     let agent: AgentType
 
     enum CodingKeys: String, CodingKey {
@@ -268,6 +332,10 @@ struct NotificationEvent: Codable, Sendable {
         case message
         case title
         case notificationType = "notification_type"
+        case cwd
+        case model
+        case tty
+        case pid
         case agent
     }
 
@@ -278,6 +346,10 @@ struct NotificationEvent: Codable, Sendable {
         message = try c.decode(String.self, forKey: .message)
         title = try c.decodeIfPresent(String.self, forKey: .title)
         notificationType = try c.decodeIfPresent(String.self, forKey: .notificationType)
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        tty = try c.decodeIfPresent(String.self, forKey: .tty)
+        pid = try c.decodeIfPresent(Int.self, forKey: .pid)
         agent = (try? c.decodeIfPresent(AgentType.self, forKey: .agent)) ?? .claude
     }
 }
@@ -291,6 +363,7 @@ struct SessionStartEvent: Codable, Sendable {
     let model: String?
     let cwd: String?
     let tty: String?      // injected by bridge: e.g. "/dev/ttys003"
+    let pid: Int?         // injected by bridge: parent CLI process pid
     let agent: AgentType
 
     enum CodingKeys: String, CodingKey {
@@ -300,6 +373,7 @@ struct SessionStartEvent: Codable, Sendable {
         case model
         case cwd
         case tty
+        case pid
         case agent
     }
 
@@ -311,6 +385,7 @@ struct SessionStartEvent: Codable, Sendable {
         model = try c.decodeIfPresent(String.self, forKey: .model)
         cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
         tty = try c.decodeIfPresent(String.self, forKey: .tty)
+        pid = try c.decodeIfPresent(Int.self, forKey: .pid)
         agent = (try? c.decodeIfPresent(AgentType.self, forKey: .agent)) ?? .claude
     }
 }
@@ -341,11 +416,19 @@ struct SessionEndEvent: Codable, Sendable {
 struct StopEvent: Codable, Sendable {
     let sessionId: String
     let transcriptPath: String?
+    let cwd: String?
+    let model: String?
+    let tty: String?
+    let pid: Int?
     let agent: AgentType
 
     enum CodingKeys: String, CodingKey {
         case sessionId = "session_id"
         case transcriptPath = "transcript_path"
+        case cwd
+        case model
+        case tty
+        case pid
         case agent
     }
 
@@ -353,6 +436,10 @@ struct StopEvent: Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sessionId = try c.decode(String.self, forKey: .sessionId)
         transcriptPath = try c.decodeIfPresent(String.self, forKey: .transcriptPath)
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        tty = try c.decodeIfPresent(String.self, forKey: .tty)
+        pid = try c.decodeIfPresent(Int.self, forKey: .pid)
         agent = (try? c.decodeIfPresent(AgentType.self, forKey: .agent)) ?? .claude
     }
 }
@@ -414,12 +501,20 @@ struct UserPromptSubmitEvent: Codable, Sendable {
     let sessionId: String
     let transcriptPath: String?
     let prompt: String
+    let cwd: String?
+    let model: String?
+    let tty: String?
+    let pid: Int?
     let agent: AgentType
 
     enum CodingKeys: String, CodingKey {
         case sessionId = "session_id"
         case transcriptPath = "transcript_path"
         case prompt
+        case cwd
+        case model
+        case tty
+        case pid
         case agent
     }
 
@@ -428,6 +523,10 @@ struct UserPromptSubmitEvent: Codable, Sendable {
         sessionId = try c.decode(String.self, forKey: .sessionId)
         transcriptPath = try c.decodeIfPresent(String.self, forKey: .transcriptPath)
         prompt = try c.decode(String.self, forKey: .prompt)
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        tty = try c.decodeIfPresent(String.self, forKey: .tty)
+        pid = try c.decodeIfPresent(Int.self, forKey: .pid)
         agent = (try? c.decodeIfPresent(AgentType.self, forKey: .agent)) ?? .claude
     }
 }
@@ -495,6 +594,10 @@ struct PostToolUseFailureEvent: Codable, Sendable {
     let toolInput: JSONValue
     let error: String
     let isInterrupt: Bool?
+    let cwd: String?
+    let model: String?
+    let tty: String?
+    let pid: Int?
     let agent: AgentType
 
     enum CodingKeys: String, CodingKey {
@@ -504,6 +607,10 @@ struct PostToolUseFailureEvent: Codable, Sendable {
         case toolInput = "tool_input"
         case error
         case isInterrupt = "is_interrupt"
+        case cwd
+        case model
+        case tty
+        case pid
         case agent
     }
 
@@ -515,6 +622,10 @@ struct PostToolUseFailureEvent: Codable, Sendable {
         toolInput = try c.decode(JSONValue.self, forKey: .toolInput)
         error = try c.decode(String.self, forKey: .error)
         isInterrupt = try c.decodeIfPresent(Bool.self, forKey: .isInterrupt)
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        tty = try c.decodeIfPresent(String.self, forKey: .tty)
+        pid = try c.decodeIfPresent(Int.self, forKey: .pid)
         agent = (try? c.decodeIfPresent(AgentType.self, forKey: .agent)) ?? .claude
     }
 }
@@ -526,6 +637,10 @@ struct StopFailureEvent: Codable, Sendable {
     let transcriptPath: String?
     let error: String
     let errorDetails: String?
+    let cwd: String?
+    let model: String?
+    let tty: String?
+    let pid: Int?
     let agent: AgentType
 
     enum CodingKeys: String, CodingKey {
@@ -533,6 +648,10 @@ struct StopFailureEvent: Codable, Sendable {
         case transcriptPath = "transcript_path"
         case error
         case errorDetails = "error_details"
+        case cwd
+        case model
+        case tty
+        case pid
         case agent
     }
 
@@ -542,6 +661,10 @@ struct StopFailureEvent: Codable, Sendable {
         transcriptPath = try c.decodeIfPresent(String.self, forKey: .transcriptPath)
         error = try c.decode(String.self, forKey: .error)
         errorDetails = try c.decodeIfPresent(String.self, forKey: .errorDetails)
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        tty = try c.decodeIfPresent(String.self, forKey: .tty)
+        pid = try c.decodeIfPresent(Int.self, forKey: .pid)
         agent = (try? c.decodeIfPresent(AgentType.self, forKey: .agent)) ?? .claude
     }
 }

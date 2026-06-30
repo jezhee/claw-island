@@ -17,6 +17,8 @@ guard !inputData.isEmpty,
       let eventName = json["hook_event_name"] as? String
 else { exit(0) }
 
+json["pid"] = Int(getppid())
+
 // Inject tty via sysctl kp_eproc.e_tdev — works even when all stdio fds are redirected by Claude Code.
 var kinfo = kinfo_proc()
 var kinfoSize = MemoryLayout<kinfo_proc>.size

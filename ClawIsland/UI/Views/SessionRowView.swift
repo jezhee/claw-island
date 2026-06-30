@@ -1,5 +1,16 @@
 import SwiftUI
 
+private extension AgentType {
+    var themeColor: Color {
+        switch self {
+        case .claude:
+            return Color(red: 0.93, green: 0.48, blue: 0.30)
+        case .codex:
+            return Color(red: 0.12, green: 0.78, blue: 0.58)
+        }
+    }
+}
+
 struct SessionRowView: View {
     @ObservedObject var session: Session
     @EnvironmentObject var sessionManager: SessionManager
@@ -61,7 +72,7 @@ struct SessionRowView: View {
                 }
 
                 // Status line
-                if let sub = session.subtitle {
+                if let sub = statusLine {
                     Text(sub)
                         .font(.system(size: 10, weight: .regular, design: .monospaced))
                         .foregroundStyle(statusColor.opacity(0.75))
@@ -69,39 +80,32 @@ struct SessionRowView: View {
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
-            .animation(.easeOut(duration: 0.2), value: session.subtitle)
+            .animation(.easeOut(duration: 0.2), value: statusLine)
 
             Spacer(minLength: 4)
 
-            // Right badges: queued approval + CLI name + model + time
+            // Right badges: agent + terminal/source + model
             VStack(alignment: .trailing, spacing: 4) {
-                // 排队等待角标：waiting 但不是当前 active
-                if isQueuedApproval {
-                    HStack(spacing: 3) {
-                        Image(systemName: "clock.fill")
-                            .font(.system(size: 8))
-                        Text("待审批")
-                            .font(.system(size: 9.5, weight: .medium))
-                    }
-                    .foregroundStyle(.orange)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.orange.opacity(0.12))
-                    .clipShape(Capsule())
-                    .overlay(Capsule().strokeBorder(Color.orange.opacity(0.3), lineWidth: 0.5))
-                }
-                // Line 1: CLI short name
+                // Line 1: agent
                 Text(session.agent == .codex ? "Codex" : "Claude")
                     .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(session.agent == .codex
-                        ? Color(red: 0.2, green: 0.9, blue: 0.6)
-                        : Color(red: 0.55, green: 0.75, blue: 1.0))
+                    .foregroundStyle(session.agent.themeColor)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(Color.white.opacity(0.08))
                     .clipShape(Capsule())
-                // Line 2: model name
-                if let model = session.model {
+                // Line 2: terminal / desktop source
+                if let source = sourceLabel {
+                    Text(source)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.08))
+                        .clipShape(Capsule())
+                }
+                // Line 3: model name
+                if let model = modelLabel {
                     Text(model)
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.55))
@@ -110,14 +114,6 @@ struct SessionRowView: View {
                         .background(Color.white.opacity(0.08))
                         .clipShape(Capsule())
                 }
-                // Line 3: elapsed time
-                Text(session.elapsedTime)
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.28))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.white.opacity(0.05))
-                    .clipShape(Capsule())
             }
         }
     }
@@ -125,13 +121,34 @@ struct SessionRowView: View {
     private var statusColor: Color {
         switch session.status {
         case .idle:            return .white.opacity(0.3)
-        case .running:         return Color(red: 0.35, green: 0.6, blue: 1.0)
+        case .running:         return session.agent.themeColor
         case .waitingApproval: return .orange
         case .notifying:       return Color(red: 0.7, green: 0.4, blue: 1.0)
         case .compacting:      return Color(red: 0.9, green: 0.8, blue: 0.2)
         case .completed:       return Color(red: 0.2, green: 0.9, blue: 0.5)
         case .failed:          return Color(red: 1.0, green: 0.35, blue: 0.35)
         }
+    }
+
+    private var sourceLabel: String? {
+        let source = session.sourceName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let source, !source.isEmpty else { return nil }
+        let agent = session.agent == .codex ? "Codex" : "Claude"
+        return source == agent ? nil : source
+    }
+
+    private var modelLabel: String? {
+        let model = session.model?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let model, !model.isEmpty else { return nil }
+        if model == sourceLabel { return nil }
+        return model
+    }
+
+    private var statusLine: String? {
+        if isQueuedApproval {
+            return "Queued approval · \(session.lastUpdatedTime)"
+        }
+        return session.subtitle
     }
 
     // waiting 且是当前 active — 用于 animation keying
@@ -163,7 +180,7 @@ private struct SessionAvatar: View {
     private var statusColor: Color {
         switch session.status {
         case .idle:            return .white.opacity(0.35)
-        case .running:         return Color(red: 0.35, green: 0.6, blue: 1.0)
+        case .running:         return session.agent.themeColor
         case .waitingApproval: return .orange
         case .notifying:       return Color(red: 0.7, green: 0.4, blue: 1.0)
         case .compacting:      return Color(red: 0.9, green: 0.8, blue: 0.2)
